@@ -60,11 +60,16 @@ module Bytecode = struct
     let unsafe_module (t : t) = t.cu_primitives <> []
   end
 
+  type hidden_units =
+    { before : Symtable.global_map;
+      after : Symtable.global_map;
+      compunits : compunit list }
+
   type handle =
     Stdlib.in_channel *
     filename *
     Digest.BLAKE128.t *
-    Symtable.global_map option
+    hidden_units list ref
 
   let default_crcs = ref []
   let default_global_map = ref Symtable.empty_global_map
@@ -120,7 +125,7 @@ module Bytecode = struct
     Obj.t * (unit -> Obj.t)
     = "caml_reify_bytecode"
 
-  let run lock (ic, file_name, file_digest, _old_st) ~unit_header ~priv:_ =
+  let run lock (ic, file_name, file_digest, to_hide) ~unit_header ~priv =
     let clos = with_lock lock (fun () ->
         let compunit : compilation_unit = unit_header in
         seek_in ic compunit.cu_pos;
@@ -129,6 +134,13 @@ module Bytecode = struct
             compunit.cu_codesize
         in
         really_input_bigarray ic code 0 compunit.cu_codesize;
+        let before = Symtable.current_state () in
+        Fun.protect ~finally:(fun () ->
+          if priv then
+            let after = Symtable.current_state () in
+            let compunits = Symtable.initialized_compunits compunit.cu_reloc in
+            to_hide := { before; after; compunits } :: !to_hide)
+        @@ fun () ->
         begin try
           Symtable.patch_object code compunit.cu_reloc;
           Symtable.check_global_initialized compunit.cu_reloc;
@@ -171,7 +183,7 @@ module Bytecode = struct
         (DT.Error (Library's_module_initializers_failed exn))
         (Printexc.get_raw_backtrace ())
 
-  let load ~filename:file_name ~priv =
+  let load ~filename:file_name ~priv:_ =
     let ic =
       try open_in_bin file_name
       with exc -> raise (DT.Error (Cannot_open_dynamic_library exc))
@@ -183,13 +195,7 @@ module Bytecode = struct
         try really_input_string ic (String.length Config.cmo_magic_number)
         with End_of_file -> raise (DT.Error (Not_a_bytecode_file file_name))
       in
-      let old_symtable =
-        if priv then
-          Some (Symtable.current_state ())
-        else
-          None
-      in
-      let handle = ic, file_name, file_digest, old_symtable in
+      let handle = ic, file_name, file_digest, ref [] in
       if buffer = Config.cmo_magic_number then begin
         let compunit_pos = input_binary_int ic in  (* Go to descriptor *)
         seek_in ic compunit_pos;
@@ -225,12 +231,14 @@ module Bytecode = struct
     | exception _ -> None
     | obj -> Some obj
 
-  let finish (ic, _filename, _digest, restore_symtable) =
-    begin match restore_symtable with
-    | Some old_state ->
-      Symtable.hide_additions old_state
-    | None -> ()
-    end;
+  let finish lock (ic, _filename, _digest, to_hide) =
+    (* Only hide the units of this file: its initializers may have loaded other
+       plugins publicly. *)
+    with_lock lock (fun () ->
+        List.iter
+          (fun { before; after; compunits } ->
+             Symtable.hide_compunits ~before ~after compunits)
+          !to_hide);
     close_in ic
 end
 

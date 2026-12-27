@@ -408,13 +408,19 @@ let current_state () = !global_table
 
 let restore_state st = global_table := st
 
-let hide_additions (st : global_map) =
-  if st.cnt > !global_table.cnt then
-    fatal_error "Symtable.hide_additions";
+let hide_compunits ~(before : global_map) ~(after : global_map) compunits =
+  let hide tbl compunit =
+    let global = Global.Glob_compunit compunit in
+    if Global.Map.find_opt global tbl <> Global.Map.find_opt global after.tbl
+    then tbl
+    else match Global.Map.find_opt global before.tbl with
+      | Some num -> Global.Map.add global num tbl
+      | None -> Global.Map.remove global tbl
+  in
   global_table :=
     {GlobalMap.
       cnt = !global_table.cnt;
-      tbl = st.tbl }
+      tbl = List.fold_left hide !global_table.tbl compunits }
 
 (* "Filter" the global map according to some predicate.
    Used to expunge the global map for the toplevel. *)

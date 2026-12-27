@@ -325,16 +325,20 @@ type global_map = GlobalMap.t
 
 let current_state () = !global_table
 #411 "bytecomp/symtable.ml"
-let hide_additions (st : global_map) =
-  if st.cnt > !global_table.cnt then
-#331 "otherlibs/dynlink/byte/dynlink_symtable.ml"
-    failwith "Symtable.hide_additions";
-#414 "bytecomp/symtable.ml"
+let hide_compunits ~(before : global_map) ~(after : global_map) compunits =
+  let hide tbl compunit =
+    let global = Global.Glob_compunit compunit in
+    if Global.Map.find_opt global tbl <> Global.Map.find_opt global after.tbl
+    then tbl
+    else match Global.Map.find_opt global before.tbl with
+      | Some num -> Global.Map.add global num tbl
+      | None -> Global.Map.remove global tbl
+  in
   global_table :=
     {GlobalMap.
       cnt = !global_table.cnt;
-      tbl = st.tbl }
-#433 "bytecomp/symtable.ml"
+      tbl = List.fold_left hide !global_table.tbl compunits }
+#439 "bytecomp/symtable.ml"
 let is_defined_in_global_map (gmap : global_map) global =
   Global.Map.mem global gmap.tbl
 

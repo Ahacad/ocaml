@@ -48,7 +48,8 @@ type global_map
 
 val empty_global_map: global_map
 val current_state: unit -> global_map
-val hide_additions: global_map -> unit
+val hide_compunits:
+  before:global_map -> after:global_map -> compunit list -> unit
 val is_defined_in_global_map: global_map -> Global.t -> bool
 
 (* Error report *)

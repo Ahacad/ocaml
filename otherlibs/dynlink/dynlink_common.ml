@@ -342,7 +342,7 @@ module Make (P : Dynlink_platform_intf.S) = struct
     init ();
     let filename = dll_filename filename in
     let handle, units = P.load ~filename ~priv in
-    Fun.protect ~finally:(fun () -> P.finish handle) (fun () ->
+    Fun.protect ~finally:(fun () -> P.finish Global.lock handle) (fun () ->
       with_lock (fun ({unsafe_allowed; _ } as global) ->
           global.state <- check filename units global.state
               ~unsafe_allowed
