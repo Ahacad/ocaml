@@ -55,6 +55,11 @@ Working version
   they were initialised.
   (KC Sivaramakrishnan, review by Edwin Török)
 
+- #15363: Statmemprof: when a profile is started from a callback of an earlier
+  one, draw a new sampling interval instead of using the one left over from the
+  earlier sampling rate.
+  (Ahacad)
+
 ### Code generation and optimizations:
 
 - #14980: Emit direct assembly for `Atomic.exchange` and

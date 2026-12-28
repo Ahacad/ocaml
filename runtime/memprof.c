@@ -1199,12 +1199,16 @@ static uintnat rand_geom(memprof_domain_t domain)
   return res;
 }
 
-/* Initialize per-domain PRNG, so we're ready to sample. */
+/* Initialize per-domain PRNG, so we're ready to sample. This depends on the
+ * domain's profile only, not on [actually_sampling]: a profile can be started
+ * from a callback of the previous one, while the thread is suspended, and must
+ * not inherit what is left of the previous sampling distance. */
 
 static void rand_init(memprof_domain_t domain)
 {
+  value config = domain->entries.config;
   domain->rand_pos = RAND_BLOCK_SIZE;
-  if (actually_sampling(domain)) {
+  if (Sampling(config) && Status(config) != CONFIG_STATUS_SAMPLING_MIN) {
     /* next_rand_geom can be zero if the next word is to be sampled,
      * but rand_geom always returns a value >= 1. Subtract 1 to correct. */
     domain->next_rand_geom = rand_geom(domain) - 1;
