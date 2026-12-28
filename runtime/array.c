@@ -494,12 +494,25 @@ static void wo_memcpy(value * const dst,
   }
 }
 
+/* The [gather] functions below return exceptions as a [caml_result] instead
+   of raising them, so that callers can free temporary storage first. */
+
+static caml_result result_too_big(void)
+{
+  return Result_exception(caml_exception_invalid_argument("Array.concat"));
+}
+
+static caml_result result_out_of_memory(void)
+{
+  return Result_exception(caml_exception_out_of_memory());
+}
+
 /* The lengths are specified in number of floats,
    as returned by [caml_array_length]. */
-static value caml_floatarray_gather(intnat num_arrays,
-                                    value arrays[/*num_arrays*/],
-                                    intnat offsets[/*num_arrays*/],
-                                    intnat lengths[/*num_arrays*/])
+static caml_result caml_floatarray_gather(intnat num_arrays,
+                                          value arrays[/*num_arrays*/],
+                                          intnat offsets[/*num_arrays*/],
+                                          intnat lengths[/*num_arrays*/])
 {
   CAMLparamN(arrays, num_arrays);
   value res;                    /* no need to register it as a root */
@@ -507,19 +520,28 @@ static value caml_floatarray_gather(intnat num_arrays,
   /* Determine total size, in number of floats. */
   mlsize_t size = 0;
   for (mlsize_t i = 0; i < num_arrays; i++) {
-    if (mlsize_t_max - lengths[i] < size) caml_invalid_argument("Array.concat");
+    if (mlsize_t_max - lengths[i] < size)
+      CAMLreturnT(caml_result, result_too_big());
     size += lengths[i];
     CAMLassert(Tag_val(arrays[i]) == Double_array_tag
                || Wosize_val(arrays[i]) == 0);
   }
   if (size == 0) {
     /* If total size = 0, just return empty array */
-    CAMLreturn(Atom(0));
+    CAMLreturnT(caml_result, Result_value(Atom(0)));
   }
   /* This is an array of floats.  We can use memcpy directly. */
-  if (size > Max_wosize/Double_wosize) caml_invalid_argument("Array.concat");
+  if (size > Max_wosize/Double_wosize)
+    CAMLreturnT(caml_result, result_too_big());
   mlsize_t wsize = size * Double_wosize; /* total size, in words */
-  res = caml_alloc(wsize, Double_array_tag);
+  if (wsize <= Max_young_wosize) {
+    res = caml_alloc_small(wsize, Double_array_tag);
+  } else {
+    res = caml_alloc_shr_noexc(wsize, Double_array_tag);
+    if (res == (value) NULL)
+      CAMLreturnT(caml_result, result_out_of_memory());
+    res = caml_check_urgent_gc(res);
+  }
   mlsize_t pos = 0;
   for (mlsize_t i = 0; i < num_arrays; i++) {
     /* [res] is freshly allocated, and no other domain has a reference to it.
@@ -530,13 +552,13 @@ static value caml_floatarray_gather(intnat num_arrays,
     pos += lengths[i];
   }
   CAMLassert(pos == size);
-  CAMLreturn(res);
+  CAMLreturnT(caml_result, Result_value(res));
 }
 
-static value caml_uniform_array_gather(intnat num_arrays,
-                                       value arrays[/*num_arrays*/],
-                                       intnat offsets[/*num_arrays*/],
-                                       intnat lengths[/*num_arrays*/])
+static caml_result caml_uniform_array_gather(intnat num_arrays,
+                                             value arrays[/*num_arrays*/],
+                                             intnat offsets[/*num_arrays*/],
+                                             intnat lengths[/*num_arrays*/])
 {
   CAMLparamN(arrays, num_arrays);
   value res;                    /* no need to register it as a root */
@@ -544,7 +566,8 @@ static value caml_uniform_array_gather(intnat num_arrays,
   /* Determine total size */
   mlsize_t size = 0;
   for (mlsize_t i = 0; i < num_arrays; i++) {
-    if (mlsize_t_max - lengths[i] < size) caml_invalid_argument("Array.concat");
+    if (mlsize_t_max - lengths[i] < size)
+      CAMLreturnT(caml_result, result_too_big());
     size += lengths[i];
     CAMLassert(Tag_val(arrays[i]) != Double_array_tag);
   }
@@ -568,11 +591,13 @@ static value caml_uniform_array_gather(intnat num_arrays,
   }
   else if (size > Max_wosize) {
     /* Array of values, too big. */
-    caml_invalid_argument("Array.concat");
+    CAMLreturnT(caml_result, result_too_big());
   } else {
     /* Array of values, must be allocated in old generation and filled
        using caml_initialize. */
-    res = caml_alloc_shr(size, 0);
+    res = caml_alloc_shr_noexc(size, 0);
+    if (res == (value) NULL)
+      CAMLreturnT(caml_result, result_out_of_memory());
     mlsize_t pos = 0;
     for (mlsize_t i = 0; i < num_arrays; i++) {
       volatile value *src = &Field(arrays[i], offsets[i]);
@@ -587,16 +612,16 @@ static value caml_uniform_array_gather(intnat num_arrays,
     /* Many caml_initialize in a row can create a lot of old-to-young
        refs.  Give the minor GC a chance to run if it needs to.
        Run memprof callbacks for the major allocation. */
-    res = caml_process_pending_actions_with_root (res);
+    CAMLreturnT(caml_result, caml_process_pending_actions_with_root_res(res));
   }
-  CAMLreturn (res);
+  CAMLreturnT(caml_result, Result_value(res));
 }
 
 
-static value caml_array_gather(intnat num_arrays,
-                               value arrays[/*num_arrays*/],
-                               intnat offsets[/*num_arrays*/],
-                               intnat lengths[/*num_arrays*/])
+static caml_result caml_array_gather(intnat num_arrays,
+                                     value arrays[/*num_arrays*/],
+                                     intnat offsets[/*num_arrays*/],
+                                     intnat lengths[/*num_arrays*/])
 {
 #ifdef FLAT_FLOAT_ARRAY
   for (mlsize_t i = 0; i < num_arrays; i++) {
@@ -622,7 +647,8 @@ CAMLprim value caml_floatarray_sub(value a, value ofs, value len)
   value arrays[1] = { a };
   intnat offsets[1] = { Long_val(ofs) };
   intnat lengths[1] = { Long_val(len) };
-  return caml_floatarray_gather(1, arrays, offsets, lengths);
+  return caml_get_value_or_raise(
+    caml_floatarray_gather(1, arrays, offsets, lengths));
 }
 
 CAMLprim value caml_uniform_array_sub(value a, value ofs, value len)
@@ -630,7 +656,8 @@ CAMLprim value caml_uniform_array_sub(value a, value ofs, value len)
   value arrays[1] = { a };
   intnat offsets[1] = { Long_val(ofs) };
   intnat lengths[1] = { Long_val(len) };
-  return caml_uniform_array_gather(1, arrays, offsets, lengths);
+  return caml_get_value_or_raise(
+    caml_uniform_array_gather(1, arrays, offsets, lengths));
 }
 
 CAMLprim value caml_array_sub(value a, value ofs, value len)
@@ -638,7 +665,8 @@ CAMLprim value caml_array_sub(value a, value ofs, value len)
   value arrays[1] = { a };
   intnat offsets[1] = { Long_val(ofs) };
   intnat lengths[1] = { Long_val(len) };
-  return caml_array_gather(1, arrays, offsets, lengths);
+  return caml_get_value_or_raise(
+    caml_array_gather(1, arrays, offsets, lengths));
 }
 
 CAMLprim value caml_floatarray_append(value a1, value a2)
@@ -647,7 +675,8 @@ CAMLprim value caml_floatarray_append(value a1, value a2)
   intnat offsets[2] = { 0, 0 };
   /* sizes are specified in number of floats */
   intnat lengths[2] = { caml_array_length(a1), caml_array_length(a2) };
-  return caml_floatarray_gather(2, arrays, offsets, lengths);
+  return caml_get_value_or_raise(
+    caml_floatarray_gather(2, arrays, offsets, lengths));
 }
 
 CAMLprim value caml_uniform_array_append(value a1, value a2)
@@ -655,7 +684,8 @@ CAMLprim value caml_uniform_array_append(value a1, value a2)
   value arrays[2] = { a1, a2 };
   intnat offsets[2] = { 0, 0 };
   intnat lengths[2] = { caml_array_length(a1), caml_array_length(a2) };
-  return caml_uniform_array_gather(2, arrays, offsets, lengths);
+  return caml_get_value_or_raise(
+    caml_uniform_array_gather(2, arrays, offsets, lengths));
 }
 
 CAMLprim value caml_array_append(value a1, value a2)
@@ -663,14 +693,15 @@ CAMLprim value caml_array_append(value a1, value a2)
   value arrays[2] = { a1, a2 };
   intnat offsets[2] = { 0, 0 };
   intnat lengths[2] = { caml_array_length(a1), caml_array_length(a2) };
-  return caml_array_gather(2, arrays, offsets, lengths);
+  return caml_get_value_or_raise(
+    caml_array_gather(2, arrays, offsets, lengths));
 }
 
 /* Function pointer type for the [caml_*_gather] functions. */
-typedef value (*gather_impl)(intnat num_arrays,
-                             value arrays[/*num_arrays*/],
-                             intnat offsets[/*num_arrays*/],
-                             intnat lengths[/*num_arrays*/]);
+typedef caml_result (*gather_impl)(intnat num_arrays,
+                                   value arrays[/*num_arrays*/],
+                                   intnat offsets[/*num_arrays*/],
+                                   intnat lengths[/*num_arrays*/]);
 
 static value generic_array_concat(gather_impl gather, value al)
 {
@@ -679,7 +710,8 @@ static value generic_array_concat(gather_impl gather, value al)
   intnat static_offsets[STATIC_SIZE], * offsets;
   intnat static_lengths[STATIC_SIZE], * lengths;
   intnat n, i;
-  value l, res;
+  value l;
+  caml_result res;
 
   /* Length of list = number of arrays */
   for (n = 0, l = al; l != Val_emptylist; l = Field(l, 1)) n++;
@@ -710,13 +742,13 @@ static value generic_array_concat(gather_impl gather, value al)
   }
   /* Call the [gather] function. */
   res = (*gather)(n, arrays, offsets, lengths);
-  /* Free the extra storage if needed */
+  /* Free the extra storage if needed, also when [gather] failed */
   if (n > STATIC_SIZE) {
     caml_stat_free(arrays);
     caml_stat_free(offsets);
     caml_stat_free(lengths);
   }
-  return res;
+  return caml_get_value_or_raise(res);
 }
 
 CAMLprim value caml_floatarray_concat(value al)

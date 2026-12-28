@@ -55,6 +55,11 @@ Working version
   they were initialised.
   (KC Sivaramakrishnan, review by Edwin Török)
 
+- #15356: Fix a memory leak in `Array.concat` on more than 16 arrays when the
+  final allocation raises an exception, for instance from a signal handler or
+  a Gc.Memprof callback.
+  (Ahacad)
+
 ### Code generation and optimizations:
 
 - #14980: Emit direct assembly for `Atomic.exchange` and
