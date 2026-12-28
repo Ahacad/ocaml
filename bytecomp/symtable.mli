@@ -75,7 +75,11 @@ type global_map
 val empty_global_map: global_map
 val current_state: unit -> global_map
 val restore_state: global_map -> unit
-val hide_additions: global_map -> unit
+val hide_compunits:
+  before:global_map -> after:global_map -> compunit list -> unit
+(* [hide_compunits ~before ~after compunits] undoes the bindings that
+   [compunits] got between [before] and [after]. A unit that has been bound
+   again since [after] is left alone, and so are all other units. *)
 val filter_global_map: (Global.t -> bool) -> global_map -> global_map
 val iter_global_map : (Global.t -> int -> unit) -> global_map -> unit
 val is_defined_in_global_map: global_map -> Global.t -> bool

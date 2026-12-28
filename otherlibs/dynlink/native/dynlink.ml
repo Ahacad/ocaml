@@ -129,7 +129,7 @@ module Native = struct
     | exception _ -> None
     | obj -> Some obj
 
-  let finish handle =
+  let finish _lock handle =
     match handle.initialized with
     | Initialized -> ()
     | Not_yet_initialized _ -> ndl_close handle.ndl_handle

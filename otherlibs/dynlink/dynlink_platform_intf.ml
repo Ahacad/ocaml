@@ -62,5 +62,5 @@ module type S = sig
 
   val unsafe_get_global_value : bytecode_or_asm_symbol:string -> Obj.t option
 
-  val finish : handle -> unit
+  val finish : Mutex.t -> handle -> unit
 end
